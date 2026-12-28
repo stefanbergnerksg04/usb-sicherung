@@ -15,6 +15,8 @@ namespace UsbSicherung
         private bool ersteAnzeige = true;
         private bool beenden;
         private bool herunterfahrenFreigegeben;
+        /// <summary>true = Windows wartet gerade auf uns (Herunterfahren/Neustart/Abmelden angehalten).</summary>
+        private bool windowsWartet;
         private bool hinweisInfobereichGezeigt;
 
         // Zustand der Sicherung
@@ -139,7 +141,13 @@ namespace UsbSicherung
             var fTage = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
             fTage.Controls.Add(new Label { Text = "Alte Fassungen geänderter oder gelöschter Dateien aufbewahren:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 3, 0) });
             numTage = new NumericUpDown { Minimum = 1, Maximum = 3650, Width = 70 };
-            numTage.ValueChanged += delegate { if (laedt) return; einst.ArchivTage = (int)numTage.Value; Speichern(); };
+            numTage.ValueChanged += delegate
+            {
+                if (laedt) return;
+                einst.ArchivTage = (int)numTage.Value;
+                Protokoll.Info("Einstellung geändert: Alte Fassungen aufbewahren = " + einst.ArchivTage + " Tage");
+                Speichern();
+            };
             fTage.Controls.Add(numTage);
             fTage.Controls.Add(new Label { Text = "Tage", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 3, 0) });
             fA.Controls.Add(fTage);
@@ -246,10 +254,18 @@ namespace UsbSicherung
         private void AutomatikGeaendert()
         {
             if (laedt) return;
+            if (einst.BeimHochfahren != chkHochfahren.Checked) EinstellungProtokollieren("Beim Hochfahren", chkHochfahren.Checked);
+            if (einst.BeimHerunterfahren != chkHerunterfahren.Checked) EinstellungProtokollieren("Beim Herunterfahren", chkHerunterfahren.Checked);
+            if (einst.BeimAnstecken != chkAnstecken.Checked) EinstellungProtokollieren("Beim Anstecken", chkAnstecken.Checked);
             einst.BeimHochfahren = chkHochfahren.Checked;
             einst.BeimHerunterfahren = chkHerunterfahren.Checked;
             einst.BeimAnstecken = chkAnstecken.Checked;
             Speichern();
+        }
+
+        private static void EinstellungProtokollieren(string name, bool an)
+        {
+            Protokoll.Info("Einstellung geändert: " + name + " = " + (an ? "an" : "aus"));
         }
 
         private void Speichern()
@@ -275,6 +291,7 @@ namespace UsbSicherung
                 }
                 einst.Quellordner.Add(neu);
                 lstQuellen.Items.Add(neu);
+                Protokoll.Info("Einstellung geändert: Ordner hinzugefügt: " + neu);
                 Speichern();
             }
         }
@@ -284,7 +301,12 @@ namespace UsbSicherung
             if (lstQuellen.SelectedItems.Count == 0) { Hinweis("Bitte zuerst einen Ordner in der Liste markieren."); return; }
             var weg = new System.Collections.Generic.List<string>();
             foreach (var o in lstQuellen.SelectedItems) weg.Add((string)o);
-            foreach (var w in weg) { einst.Quellordner.Remove(w); lstQuellen.Items.Remove(w); }
+            foreach (var w in weg)
+            {
+                einst.Quellordner.Remove(w);
+                lstQuellen.Items.Remove(w);
+                Protokoll.Info("Einstellung geändert: Ordner entfernt: " + w);
+            }
             Speichern();
             Hinweis("Entfernt. Die bisherige Sicherung dieser Ordner bleibt auf der Festplatte erhalten.");
         }
@@ -459,6 +481,25 @@ namespace UsbSicherung
                 Native.ShutdownBlockReasonDestroy(Handle);
                 return;
             }
+            if (windowsWartet)
+            {
+                // Windows wartet noch: App beenden, dann führt Windows aus, was ursprünglich gewählt wurde
+                // (Herunterfahren bleibt Herunterfahren, Neustart bleibt Neustart).
+                windowsWartet = false;
+                Native.ShutdownBlockReasonDestroy(Handle);
+                Protokoll.Info("Sicherung fertig – Windows setzt " +
+                               (art == Nachher.Abmelden ? "das Abmelden" : "das Herunterfahren bzw. den Neustart") + " fort.");
+                if (Program.Testmodus)
+                {
+                    lblStatus.Text = "Testmodus: Hier würde sich die App jetzt beenden, und Windows macht weiter.";
+                    return;
+                }
+                herunterfahrenFreigegeben = true;
+                beenden = true;
+                Close();
+                return;
+            }
+            // Per Knopf "Sichern und herunterfahren" oder Windows-Bildschirm abgebrochen: selbst nachfragen.
             Zeigen();
             using (var dlg = new HerunterfahrenDialog(art, erg.Meldung))
             {
@@ -652,6 +693,12 @@ namespace UsbSicherung
             {
                 if (laeuft) Protokoll.Warnung("Windows wurde beendet, bevor die Sicherung fertig war (\"Trotzdem herunterfahren\"). Die nächste Sicherung holt den Rest nach.");
             }
+            else if (m.Msg == Native.WM_ENDSESSION && m.WParam == IntPtr.Zero && windowsWartet)
+            {
+                // Auf dem Windows-Bildschirm "Abbrechen" geklickt: Windows wartet nicht mehr.
+                windowsWartet = false;
+                if (laeuft) Protokoll.Info("Herunterfahren auf dem Windows-Bildschirm abgebrochen – nach der Sicherung fragt die App nach.");
+            }
             base.WndProc(ref m);
         }
 
@@ -659,7 +706,8 @@ namespace UsbSicherung
         private void Anhalten(string protokolltext)
         {
             Protokoll.Info(protokolltext);
-            Native.ShutdownBlockReasonCreate(Handle, "Sicherung auf die USB-Festplatte läuft. Der PC wird danach automatisch beendet.");
+            windowsWartet = true;
+            Native.ShutdownBlockReasonCreate(Handle, "Sicherung auf die USB-Festplatte läuft. Danach macht Windows automatisch weiter.");
         }
 
         // ================================================================ Fenster / Infobereich

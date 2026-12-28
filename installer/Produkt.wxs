@@ -8,7 +8,7 @@
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="USB-Sicherung"
            Manufacturer="Stefan Bergner"
-           Version="1.1.0"
+           Version="1.1.1"
            Language="1031"
            Codepage="1252"
            UpgradeCode="6B3C2E1A-7F4D-4C8B-9A21-5D0E8F3B7C64"

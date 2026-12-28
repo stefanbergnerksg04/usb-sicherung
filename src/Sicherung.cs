@@ -172,8 +172,15 @@ namespace UsbSicherung
         {
             if (abbrechen()) { erg.Abgebrochen = true; return; }
 
-            if (File.Exists(ziel)) InsArchiv(ziel, relativ, false);
-            Directory.CreateDirectory(ziel);
+            // Inhalt des Zielordners: aus der Vorab-Zählung (dann wird die USB-Platte nur einmal gelesen)
+            ZielInhalt zi;
+            if (zielCache.TryGetValue(ziel, out zi)) zielCache.Remove(ziel);
+            else zi = LeseZiel(ziel);
+            if (!zi.Existiert)
+            {
+                if (File.Exists(ziel)) InsArchiv(ziel, relativ, false);
+                Directory.CreateDirectory(ziel);
+            }
 
             // --- Dateien ---
             FileInfo[] dateien;
@@ -198,9 +205,10 @@ namespace UsbSicherung
                 string zielDatei = Path.Combine(ziel, f.Name);
                 try
                 {
-                    if (Directory.Exists(zielDatei)) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), true);
-                    var z = new FileInfo(zielDatei);
-                    if (IstUnveraendert(f, z))
+                    if (zi.Ordner.Remove(f.Name)) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), true);
+                    Eintrag z;
+                    bool vorhandenImZiel = zi.Dateien.TryGetValue(f.Name, out z);
+                    if (vorhandenImZiel && IstUnveraendert(f, z))
                     {
                         Melden(null, false);
                         continue;
@@ -216,7 +224,7 @@ namespace UsbSicherung
                         erg.Abgebrochen = true;
                         return;
                     }
-                    if (z.Exists) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), false);
+                    if (vorhandenImZiel) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), false);
                     File.Move(tmp, zielDatei);
                     erg.Kopiert++;
                     erg.Bytes += f.Length;
@@ -250,15 +258,19 @@ namespace UsbSicherung
             // --- In der Quelle gelöschte Dateien/Ordner ins Archiv ---
             try
             {
-                var zielOrdner = new DirectoryInfo(ziel);
-                foreach (var f in zielOrdner.GetFiles())
+                foreach (string name in zi.Dateien.Keys)
                 {
-                    if (f.Name.EndsWith(TempEndung, StringComparison.OrdinalIgnoreCase)) { LoeschenErzwingen(f.FullName); continue; }
-                    if (!vorhanden.Contains(f.Name)) InsArchiv(f.FullName, Path.Combine(relativ, f.Name), false);
+                    string pfad = Path.Combine(ziel, name);
+                    if (name.EndsWith(TempEndung, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (File.Exists(pfad)) LoeschenErzwingen(pfad);
+                        continue;
+                    }
+                    if (!vorhanden.Contains(name)) InsArchiv(pfad, Path.Combine(relativ, name), false);
                 }
-                foreach (var o in zielOrdner.GetDirectories())
+                foreach (string name in zi.Ordner)
                 {
-                    if (!vorhandeneOrdner.Contains(o.Name)) InsArchiv(o.FullName, Path.Combine(relativ, o.Name), true);
+                    if (!vorhandeneOrdner.Contains(name)) InsArchiv(Path.Combine(ziel, name), Path.Combine(relativ, name), true);
                 }
             }
             catch (IOException ex)
@@ -346,11 +358,41 @@ namespace UsbSicherung
             Protokoll.Fehler(text);
         }
 
-        private static bool IstUnveraendert(FileInfo quelle, FileInfo ziel)
+        /// <summary>Größe und Änderungszeit einer Datei auf der Ziel-Platte.</summary>
+        private struct Eintrag
+        {
+            public long Laenge;
+            public DateTime ZeitUtc;
+        }
+
+        /// <summary>Was in einem Zielordner liegt – einmal pro Ordner gelesen statt einzeln pro Datei.</summary>
+        private class ZielInhalt
+        {
+            public bool Existiert;
+            public Dictionary<string, Eintrag> Dateien = new Dictionary<string, Eintrag>(StringComparer.OrdinalIgnoreCase);
+            public HashSet<string> Ordner = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private readonly Dictionary<string, ZielInhalt> zielCache = new Dictionary<string, ZielInhalt>(StringComparer.OrdinalIgnoreCase);
+
+        private static ZielInhalt LeseZiel(string ziel)
+        {
+            var zi = new ZielInhalt();
+            var d = new DirectoryInfo(ziel);
+            if (!d.Exists) return zi;
+            zi.Existiert = true;
+            foreach (var f in d.GetFiles())
+                zi.Dateien[f.Name] = new Eintrag { Laenge = f.Length, ZeitUtc = f.LastWriteTimeUtc };
+            foreach (var o in d.GetDirectories())
+                zi.Ordner.Add(o.Name);
+            return zi;
+        }
+
+        private static bool IstUnveraendert(FileInfo quelle, Eintrag ziel)
         {
             // gleiche Größe und Änderungszeit (2 s Toleranz wegen FAT/exFAT)
-            return ziel.Exists && ziel.Length == quelle.Length &&
-                   Math.Abs((ziel.LastWriteTimeUtc - quelle.LastWriteTimeUtc).TotalSeconds) <= 2;
+            return ziel.Laenge == quelle.Length &&
+                   Math.Abs((ziel.ZeitUtc - quelle.LastWriteTimeUtc).TotalSeconds) <= 2;
         }
 
         /// <summary>Vorab-Zählung: wie viele Dateien gibt es und wie viele Bytes müssen kopiert werden?</summary>
@@ -366,14 +408,17 @@ namespace UsbSicherung
             }
             catch { return; }
 
+            ZielInhalt zi;
+            try { zi = LeseZiel(ziel); }
+            catch { zi = null; }
+            if (zi != null) zielCache[ziel] = zi;
+
             foreach (var f in dateien)
             {
                 gesamtDateien++;
-                try
-                {
-                    if (!IstUnveraendert(f, new FileInfo(Path.Combine(ziel, f.Name)))) zuKopierenBytes += f.Length;
-                }
-                catch { zuKopierenBytes += f.Length; }
+                Eintrag z;
+                if (zi == null || !zi.Dateien.TryGetValue(f.Name, out z) || !IstUnveraendert(f, z))
+                    zuKopierenBytes += f.Length;
             }
             if (statusUhr.ElapsedMilliseconds >= 300)
             {

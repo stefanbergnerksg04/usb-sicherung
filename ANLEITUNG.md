@@ -25,7 +25,7 @@ Die App sichert beliebig viele Ordner auf eine externe USB-Festplatte.
 | **Jetzt sichern** | Sofort, per Knopf (auch per Rechtsklick auf das Symbol neben der Uhr). |
 | **Sichern und herunterfahren** | Erst sichern, danach fährt der PC herunter. Das ist der zuverlässigste Weg. |
 | **Beim Hochfahren** | Etwa 45 Sekunden nach der Anmeldung. |
-| **Beim Herunterfahren** | Die App hält Windows an, sichert und fährt den PC danach selbst herunter (15 Sekunden Countdown mit „Abbrechen“ und „Neu starten“). Windows zeigt dabei „Sicherung auf die USB-Festplatte läuft“. **Nicht** auf „Trotzdem herunterfahren“ klicken, sonst bricht die Sicherung ab (die nächste holt den Rest nach). |
+| **Beim Herunterfahren** | Gilt auch für Neustart und Abmelden. Die App hält Windows an und sichert; Windows zeigt dabei „Sicherung auf die USB-Festplatte läuft“. Danach macht Windows von selbst weiter – Neustart bleibt Neustart. **Nicht** auf „Trotzdem herunterfahren“ klicken, sonst bricht die Sicherung ab (die nächste holt den Rest nach). Klickst du dort „Abbrechen“, sichert die App weiter und fragt danach mit 15 Sekunden Countdown, ob heruntergefahren werden soll. |
 | **Beim Anstecken** | Wenn die Platte angesteckt wird und heute noch keine erfolgreiche Sicherung lief. |
 
 **Platte fehlt?** Bei automatischen Sicherungen erscheint ein Hinweis neben der Uhr, und die Sicherung startet von selbst,
@@ -70,7 +70,8 @@ Ohne Internet passiert einfach nichts.
 ## Protokoll
 
 Knopf **Protokoll** öffnet das ausführliche Protokoll (`%APPDATA%\USB-Sicherung\protokoll.txt`).
-Dort stehen auch Dateien, die nicht gesichert werden konnten, z. B. weil ein Programm sie gerade gesperrt hatte.
+Dort stehen auch Dateien, die nicht gesichert werden konnten, z. B. weil ein Programm sie gerade gesperrt hatte,
+und jede Änderung an den Einstellungen (z. B. „Einstellung geändert: Beim Herunterfahren = an“).
 
 ## Grenzen
 
