@@ -1,0 +1,6 @@
+# Gebaute Dateien (EXE, MSI) – werden mit .\bauen.ps1 erzeugt
+ausgabe/
+*.wixpdb
+*.wixobj
+obj/
+bin/
