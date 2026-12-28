@@ -53,6 +53,15 @@ X:\USB-Sicherung\
 
 **Wiederherstellen:** Einfach im Explorer aus `Aktuell` oder `Archiv` zurückkopieren (Knopf **Sicherung öffnen**).
 
+## Platz auf der Festplatte
+
+Unter **Ziel-Festplatte** zeigt die App Größe, belegten und freien Platz mit einem Balken
+(grün, ab 80 % belegt orange, ab 90 % rot). Ist die Platte nicht angesteckt, steht dort der zuletzt gesehene Stand.
+
+- Vor dem Kopieren prüft die App, ob der Platz reicht. Wenn nicht, entfernt sie zuerst abgelaufene Archive;
+  reicht es dann immer noch nicht, bricht sie mit einer Meldung ab, bevor etwas kopiert wird.
+- Sind nach einer Sicherung weniger als 10 % frei, erscheint ein Hinweis (auch im Protokoll).
+
 ## Fortschritt
 
 Vor dem Kopieren zählt die App kurz, was zu tun ist („Ermittle, was zu sichern ist …“). Danach zeigt sie Prozent,
@@ -110,8 +119,9 @@ Neue Version veröffentlichen:
 Die installierten Apps finden die neue Version dann von selbst. Die Installation ersetzt die alte Version automatisch.
 Die Versionsprüfung funktioniert nur, solange das GitHub-Projekt öffentlich ist.
 
-Weitere Tests ohne Fenster: `test\FortschrittTest.cs` (Prozentanzeige, Abbrechen) und `test\UpdateTest.cs`
-(Versionsprüfung); Aufruf steht jeweils oben in der Datei.
+Weitere Tests ohne sichtbares Fenster: `test\FortschrittTest.cs` (Prozentanzeige, Abbrechen, Platzprüfung),
+`test\UpdateTest.cs` (Versionsprüfung) und `test\OberflaecheTest.cs` (zeichnet das Fenster in eine Bilddatei);
+Aufruf steht jeweils oben in der Datei.
 
 Befehlszeile der EXE (für Tests und Aufgabenplanung):
 `/sichern` (ohne Fenster; Rückgabewert 0 = ok, 1 = Fehler, 2 = Platte fehlt, 3 = nichts eingerichtet),

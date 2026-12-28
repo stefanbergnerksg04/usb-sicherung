@@ -27,7 +27,8 @@ namespace UsbSicherung
 
         // Bedienelemente
         private ListBox lstQuellen;
-        private Label lblZiel, lblFortschritt, lblStatus, lblLetzte;
+        private Label lblZiel, lblKapazitaet, lblFortschritt, lblStatus, lblLetzte;
+        private Kapazitaetsbalken balken;
         private CheckBox chkHochfahren, chkHerunterfahren, chkAnstecken;
         private NumericUpDown numTage;
         private Button btnSichern, btnSichernAus, btnAbbrechen, btnEinrichten;
@@ -86,8 +87,8 @@ namespace UsbSicherung
             Text = "USB-Sicherung " + Aktualisierung.AktuelleVersionText + (Program.Testmodus ? " (Testmodus)" : "");
             Font = new Font("Segoe UI", 9.75f);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(660, 680);
-            MinimumSize = new Size(560, 640);
+            ClientSize = new Size(660, 720);
+            MinimumSize = new Size(560, 680);
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -125,6 +126,12 @@ namespace UsbSicherung
             btnEinrichten.Click += delegate { PlatteEinrichten(); };
             tZ.Controls.Add(lblZiel, 0, 0);
             tZ.Controls.Add(btnEinrichten, 1, 0);
+            balken = new Kapazitaetsbalken { Dock = DockStyle.Fill, Height = 12, Margin = new Padding(3, 8, 3, 2), Visible = false };
+            lblKapazitaet = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 0, 3, 3) };
+            tZ.Controls.Add(balken, 0, 1);
+            tZ.SetColumnSpan(balken, 2);
+            tZ.Controls.Add(lblKapazitaet, 0, 2);
+            tZ.SetColumnSpan(lblKapazitaet, 2);
             grpZiel.Controls.Add(tZ);
 
             // --- Automatik
@@ -229,6 +236,8 @@ namespace UsbSicherung
             {
                 lblZiel.Text = "Noch keine Festplatte eingerichtet.";
                 lblZiel.ForeColor = Color.DarkRed;
+                balken.Visible = false;
+                lblKapazitaet.Text = "";
                 return;
             }
             string lw = Zielplatte.Finden(einst.ZielKennung);
@@ -236,12 +245,43 @@ namespace UsbSicherung
             {
                 lblZiel.Text = einst.ZielName + " – angeschlossen als " + lw.TrimEnd('\\');
                 lblZiel.ForeColor = Color.DarkGreen;
+                long gesamt, frei;
+                if (Zielplatte.Kapazitaet(lw, out gesamt, out frei))
+                {
+                    // Stand merken, damit er auch ohne angesteckte Platte angezeigt werden kann
+                    einst.ZielGesamt = gesamt;
+                    einst.ZielFrei = frei;
+                    einst.ZielKapazitaetStand = DateTime.Now;
+                }
+                KapazitaetAnzeigen(false);
             }
             else
             {
                 lblZiel.Text = einst.ZielName + " – zurzeit nicht angeschlossen";
                 lblZiel.ForeColor = Color.DarkOrange;
+                KapazitaetAnzeigen(true);
             }
+        }
+
+        private void KapazitaetAnzeigen(bool alterStand)
+        {
+            if (einst.ZielGesamt <= 0)
+            {
+                balken.Visible = false;
+                lblKapazitaet.Text = "";
+                return;
+            }
+            long belegt = einst.ZielGesamt - einst.ZielFrei;
+            int prozent = (int)Math.Round(belegt * 100.0 / einst.ZielGesamt);
+            balken.Anteil = belegt / (double)einst.ZielGesamt;
+            balken.Blass = alterStand;
+            balken.Visible = true;
+            string text = "Größe " + Zielplatte.Groesse(einst.ZielGesamt) + " – belegt " + Zielplatte.Groesse(belegt)
+                          + " (" + prozent + " %) – frei " + Zielplatte.Groesse(einst.ZielFrei);
+            if (alterStand) text = "Zuletzt gesehen am " + einst.ZielKapazitaetStand.ToString("dd.MM.yyyy HH:mm") + " Uhr: " + text;
+            else if (prozent >= 90) text += " – fast voll!";
+            lblKapazitaet.Text = text;
+            lblKapazitaet.ForeColor = !alterStand && prozent >= 90 ? Color.Firebrick : SystemColors.GrayText;
         }
 
         private void LetzteAnzeigen()
@@ -469,7 +509,10 @@ namespace UsbSicherung
 
             if (nachher == Nachher.Nichts)
             {
-                if (!Visible) Sprechblase(erg.Meldung, erg.Erfolgreich ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                bool warnung = !erg.Erfolgreich || erg.FastVoll;
+                if (!Visible) Sprechblase(erg.Meldung, warnung ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                else if (erg.PlatzFehlt || erg.FastVoll)
+                    MessageBox.Show(this, erg.Meldung, "USB-Sicherung", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 

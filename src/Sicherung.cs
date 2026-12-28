@@ -15,6 +15,8 @@ namespace UsbSicherung
         public long Bytes;
         public bool Abgebrochen;
         public bool Erfolgreich;
+        public bool FastVoll;
+        public bool PlatzFehlt;
         public string Meldung = "";
     }
 
@@ -95,11 +97,29 @@ namespace UsbSicherung
                     catch { }
                 }
                 Protokoll.Info("Zu prüfen: " + gesamtDateien + " Dateien, davon zu kopieren: " + Zielplatte.Groesse(zuKopierenBytes));
+
+                // --- Reicht der Platz? Sonst erst alte Archive aufräumen, dann notfalls abbrechen.
+                if (!abbrechen() && !GenugPlatz())
+                {
+                    ArchivAufraeumen(Path.Combine(basis, "Archiv"));
+                    if (!GenugPlatz())
+                    {
+                        erg.Meldung = "Nicht genug Platz auf der Festplatte: zu kopieren sind " + Zielplatte.Groesse(zuKopierenBytes)
+                                      + ", frei sind nur " + Zielplatte.Groesse(FreierPlatz()) + ". Bitte Platz schaffen, z. B. "
+                                      + "„Alte Fassungen aufbewahren“ verkürzen oder alte Archiv-Ordner löschen.";
+                        Protokoll.Fehler(erg.Meldung);
+                        erg.Fehler++;
+                        erg.Abgebrochen = true;
+                        erg.PlatzFehlt = true;
+                    }
+                }
+
                 gesamtUhr.Start();
                 Melden("", true);
 
                 foreach (string quelle in einst.Quellordner)
                 {
+                    if (erg.Abgebrochen) break;
                     if (abbrechen()) { erg.Abgebrochen = true; break; }
                     string q;
                     try { q = Path.GetFullPath(quelle).TrimEnd('\\'); }
@@ -146,6 +166,23 @@ namespace UsbSicherung
 
             if (erg.Erfolgreich) Protokoll.Info("Sicherung beendet: " + zusammenfassung);
             else Protokoll.Warnung("Sicherung beendet: " + erg.Meldung);
+
+            // Hinweis, wenn die Platte fast voll ist
+            long gesamtPlatz, freiPlatz;
+            if (Zielplatte.Kapazitaet(zielWurzel, out gesamtPlatz, out freiPlatz))
+            {
+                if (TestFreierPlatz >= 0) freiPlatz = TestFreierPlatz;
+                einst.ZielGesamt = gesamtPlatz;
+                einst.ZielFrei = freiPlatz;
+                einst.ZielKapazitaetStand = DateTime.Now;
+                if (freiPlatz < gesamtPlatz / 10)
+                {
+                    erg.FastVoll = true;
+                    string hinweis = "Achtung: Die Festplatte ist fast voll, nur noch " + Zielplatte.Groesse(freiPlatz) + " frei.";
+                    Protokoll.Warnung(hinweis);
+                    erg.Meldung += " " + hinweis;
+                }
+            }
 
             Protokoll.AufPlatteSchreiben(Path.Combine(basis, "protokoll.txt"),
                 DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  (" + ausloeser + ")  " + erg.Meldung + Environment.NewLine);
@@ -356,6 +393,24 @@ namespace UsbSicherung
         {
             erg.Fehler++;
             Protokoll.Fehler(text);
+        }
+
+        /// <summary>Nur für Tests: tut so, als wäre so viel Platz frei (-1 = echten Wert nehmen).</summary>
+        public static long TestFreierPlatz = -1;
+
+        /// <summary>Sicherheitsabstand, damit die Platte nie randvoll wird.</summary>
+        private const long Reserve = 100L * 1024 * 1024;
+
+        private long FreierPlatz()
+        {
+            if (TestFreierPlatz >= 0) return TestFreierPlatz;
+            long gesamt, frei;
+            return Zielplatte.Kapazitaet(zielWurzel, out gesamt, out frei) ? frei : long.MaxValue;
+        }
+
+        private bool GenugPlatz()
+        {
+            return zuKopierenBytes + Reserve <= FreierPlatz();
         }
 
         /// <summary>Größe und Änderungszeit einer Datei auf der Ziel-Platte.</summary>

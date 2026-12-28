@@ -14,6 +14,11 @@ namespace UsbSicherung
         public string ZielKennung = "";
         public string ZielName = "";
 
+        /// <summary>Zuletzt gesehene Größe/freier Platz der Ziel-Festplatte (für die Anzeige ohne Platte).</summary>
+        public long ZielGesamt = 0;
+        public long ZielFrei = 0;
+        public DateTime ZielKapazitaetStand = DateTime.MinValue;
+
         public bool BeimHochfahren = false;
         public bool BeimHerunterfahren = false;
         public bool BeimAnstecken = true;

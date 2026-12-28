@@ -6,7 +6,8 @@ namespace UsbSicherung
 {
     /// <summary>
     /// Test ohne Fenster: prüft Prozentanzeige und Abbrechen mitten in einer großen Datei.
-    /// Aufruf: FortschrittTest.exe "Konfigordner" "Zielwurzel" [abbrechenNachBytes]
+    /// Aufruf: FortschrittTest.exe "Konfigordner" "Zielwurzel" [abbrechenBeiProzent] [vorgetäuschterFreierPlatzInBytes]
+    ///         (-1 = nicht abbrechen bzw. echten freien Platz nehmen)
     /// </summary>
     internal static class FortschrittTest
     {
@@ -15,6 +16,7 @@ namespace UsbSicherung
             Einstellungen.KonfigOrdner = args[0];
             var einst = Einstellungen.Laden();
             long abbruchNach = args.Length > 2 ? long.Parse(args[2]) : -1;
+            if (args.Length > 3) Sicherung.TestFreierPlatz = long.Parse(args[3]);
             var staende = new List<SicherungsStand>();
             SicherungsStand letzter = null;
             Sicherung s = null;
@@ -33,7 +35,8 @@ namespace UsbSicherung
                 if (st.Prozent > 0 && st.Prozent < 100) zwischenwerte = true;
                 vorher = st.Prozent;
             }
-            Console.WriteLine("PRUEFUNG steigend=" + steigend + " zwischenwerte=" + zwischenwerte + " abgebrochen=" + erg.Abgebrochen);
+            Console.WriteLine("PRUEFUNG steigend=" + steigend + " zwischenwerte=" + zwischenwerte + " abgebrochen=" + erg.Abgebrochen
+                              + " platzFehlt=" + erg.PlatzFehlt + " fastVoll=" + erg.FastVoll + " kopiert=" + erg.Kopiert);
             return 0;
         }
     }

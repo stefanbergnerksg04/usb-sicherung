@@ -115,6 +115,24 @@ namespace UsbSicherung
             return kennung;
         }
 
+        /// <summary>Größe und freier Platz eines Laufwerks. false, wenn es nicht lesbar ist.</summary>
+        public static bool Kapazitaet(string wurzel, out long gesamt, out long frei)
+        {
+            gesamt = 0; frei = 0;
+            try
+            {
+                var d = new DriveInfo(wurzel);
+                if (!d.IsReady) return false;
+                gesamt = d.TotalSize;
+                frei = d.AvailableFreeSpace;
+                return gesamt > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static string Groesse(long bytes)
         {
             double b = bytes;
