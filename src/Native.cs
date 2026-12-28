@@ -30,5 +30,18 @@ namespace UsbSicherung
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        // Kopieren mit Fortschrittsmeldung
+        public const uint PROGRESS_CONTINUE = 0;
+        public const uint PROGRESS_CANCEL = 1;
+        public const int ERROR_REQUEST_ABORTED = 1235;
+
+        public delegate uint CopyProgressRoutine(long totalFileSize, long totalBytesTransferred,
+            long streamSize, long streamBytesTransferred, uint streamNumber, uint callbackReason,
+            IntPtr sourceFile, IntPtr destinationFile, IntPtr data);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool CopyFileEx(string existingFileName, string newFileName,
+            CopyProgressRoutine progressRoutine, IntPtr data, ref int cancel, uint copyFlags);
     }
 }

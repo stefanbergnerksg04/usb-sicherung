@@ -14,7 +14,7 @@ $quellen = Get-ChildItem (Join-Path $root 'src') -Filter *.cs | ForEach-Object {
 $exe = Join-Path $aus 'USB-Sicherung.exe'
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 /platform:anycpu `
     "/out:$exe" "/win32icon:$(Join-Path $root 'src\symbol.ico')" "/win32manifest:$(Join-Path $root 'src\app.manifest')" `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Xml.dll `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Xml.dll /r:System.Web.Extensions.dll `
     $quellen
 if ($LASTEXITCODE -ne 0) { throw "EXE konnte nicht gebaut werden." }
 Write-Host "EXE gebaut: $exe"

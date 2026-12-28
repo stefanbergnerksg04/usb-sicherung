@@ -18,6 +18,17 @@ namespace UsbSicherung
         public string Meldung = "";
     }
 
+    /// <summary>Zwischenstand für die Anzeige.</summary>
+    public class SicherungsStand
+    {
+        /// <summary>0–100, oder -1 solange noch gezählt wird.</summary>
+        public int Prozent = -1;
+        /// <summary>z. B. "37 % – 12,4 GB von 33,5 GB kopiert – noch etwa 14 Min."</summary>
+        public string Zusammenfassung = "";
+        /// <summary>Was gerade passiert, z. B. "Kopiere C:\...\foto.jpg"</summary>
+        public string Aktion = "";
+    }
+
     /// <summary>
     /// Sicherung nach dem Prinzip "Spiegel + Archiv":
     ///   X:\USB-Sicherung\PC-NAME\Aktuell\...   aktueller Stand der Quellordner
@@ -31,14 +42,22 @@ namespace UsbSicherung
 
         private readonly Einstellungen einst;
         private readonly string zielWurzel;
-        private readonly Action<string> status;
+        private readonly Action<SicherungsStand> status;
         private readonly Func<bool> abbrechen;
 
         private string archivOrdner;
         private SicherungsErgebnis erg;
         private Stopwatch statusUhr = new Stopwatch();
+        private Stopwatch gesamtUhr = new Stopwatch();
 
-        public Sicherung(Einstellungen einst, string zielWurzel, Action<string> status, Func<bool> abbrechen)
+        // Für die Fortschrittsanzeige (aus der Vorab-Zählung)
+        private const long DateiGewicht = 64 * 1024; // Aufwand pro Datei, umgerechnet in Bytes
+        private int gesamtDateien;
+        private long zuKopierenBytes;
+        private long laufendeDateiBytes;              // schon kopierter Teil der aktuellen Datei
+        private string letzteAktion = "";
+
+        public Sicherung(Einstellungen einst, string zielWurzel, Action<SicherungsStand> status, Func<bool> abbrechen)
         {
             this.einst = einst;
             this.zielWurzel = zielWurzel;
@@ -62,6 +81,23 @@ namespace UsbSicherung
             try
             {
                 Directory.CreateDirectory(aktuell);
+
+                // --- Vorab zählen, wie viel zu tun ist (nur Verzeichnisinfos, geht schnell)
+                status(new SicherungsStand { Prozent = -1, Zusammenfassung = "Ermittle, was zu sichern ist …" });
+                foreach (string quelle in einst.Quellordner)
+                {
+                    if (abbrechen()) break;
+                    try
+                    {
+                        string q = Path.GetFullPath(quelle).TrimEnd('\\');
+                        if (Directory.Exists(q)) Zaehlen(new DirectoryInfo(q), Path.Combine(aktuell, ZielName(q)));
+                    }
+                    catch { }
+                }
+                Protokoll.Info("Zu prüfen: " + gesamtDateien + " Dateien, davon zu kopieren: " + Zielplatte.Groesse(zuKopierenBytes));
+                gesamtUhr.Start();
+                Melden("", true);
+
                 foreach (string quelle in einst.Quellordner)
                 {
                     if (abbrechen()) { erg.Abgebrochen = true; break; }
@@ -76,7 +112,7 @@ namespace UsbSicherung
                         continue;
                     }
                     string ziel = Path.Combine(aktuell, ZielName(q));
-                    Status("Sichere " + q);
+                    Melden("Sichere " + q, false);
                     Spiegeln(new DirectoryInfo(q), ziel, ZielName(q));
                 }
 
@@ -164,21 +200,31 @@ namespace UsbSicherung
                 {
                     if (Directory.Exists(zielDatei)) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), true);
                     var z = new FileInfo(zielDatei);
-                    if (z.Exists && z.Length == f.Length &&
-                        Math.Abs((z.LastWriteTimeUtc - f.LastWriteTimeUtc).TotalSeconds) <= 2)
-                        continue; // unverändert (2 s Toleranz wegen FAT/exFAT)
+                    if (IstUnveraendert(f, z))
+                    {
+                        Melden(null, false);
+                        continue;
+                    }
 
-                    Status("Kopiere " + f.FullName);
+                    Melden("Kopiere " + f.FullName, false);
                     string tmp = zielDatei + TempEndung;
                     if (File.Exists(tmp)) LoeschenErzwingen(tmp);
-                    File.Copy(f.FullName, tmp, true);   // erst unter Hilfsnamen, damit nie eine halbe Datei liegen bleibt
+                    // erst unter Hilfsnamen, damit nie eine halbe Datei liegen bleibt
+                    if (!KopierenMitFortschritt(f.FullName, tmp))
+                    {
+                        if (File.Exists(tmp)) LoeschenErzwingen(tmp);
+                        erg.Abgebrochen = true;
+                        return;
+                    }
                     if (z.Exists) InsArchiv(zielDatei, Path.Combine(relativ, f.Name), false);
                     File.Move(tmp, zielDatei);
                     erg.Kopiert++;
                     erg.Bytes += f.Length;
+                    laufendeDateiBytes = 0;
                 }
                 catch (IOException ex)
                 {
+                    laufendeDateiBytes = 0;
                     if (IstPlatteVoll(ex)) throw;
                     Fehler("Datei nicht gesichert: " + f.FullName + " (" + ex.Message + ")");
                 }
@@ -264,7 +310,7 @@ namespace UsbSicherung
                 if (datum >= grenze) continue;
                 try
                 {
-                    Status("Entferne altes Archiv " + o.Name);
+                    Melden("Entferne altes Archiv " + o.Name, true);
                     OrdnerLoeschenErzwingen(o);
                     Protokoll.Info("Altes Archiv entfernt: " + o.Name);
                 }
@@ -300,11 +346,107 @@ namespace UsbSicherung
             Protokoll.Fehler(text);
         }
 
-        private void Status(string text)
+        private static bool IstUnveraendert(FileInfo quelle, FileInfo ziel)
         {
-            if (statusUhr.ElapsedMilliseconds < 150) return;
+            // gleiche Größe und Änderungszeit (2 s Toleranz wegen FAT/exFAT)
+            return ziel.Exists && ziel.Length == quelle.Length &&
+                   Math.Abs((ziel.LastWriteTimeUtc - quelle.LastWriteTimeUtc).TotalSeconds) <= 2;
+        }
+
+        /// <summary>Vorab-Zählung: wie viele Dateien gibt es und wie viele Bytes müssen kopiert werden?</summary>
+        private void Zaehlen(DirectoryInfo quelle, string ziel)
+        {
+            if (abbrechen()) return;
+            FileInfo[] dateien;
+            DirectoryInfo[] ordner;
+            try
+            {
+                dateien = quelle.GetFiles();
+                ordner = quelle.GetDirectories();
+            }
+            catch { return; }
+
+            foreach (var f in dateien)
+            {
+                gesamtDateien++;
+                try
+                {
+                    if (!IstUnveraendert(f, new FileInfo(Path.Combine(ziel, f.Name)))) zuKopierenBytes += f.Length;
+                }
+                catch { zuKopierenBytes += f.Length; }
+            }
+            if (statusUhr.ElapsedMilliseconds >= 300)
+            {
+                statusUhr.Restart();
+                status(new SicherungsStand
+                {
+                    Prozent = -1,
+                    Zusammenfassung = "Ermittle, was zu sichern ist … " + gesamtDateien.ToString("N0") + " Dateien gefunden"
+                });
+            }
+            foreach (var o in ordner)
+            {
+                if (Array.IndexOf(Ausgelassen, o.Name) >= 0) continue;
+                if ((o.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                Zaehlen(o, Path.Combine(ziel, o.Name));
+            }
+        }
+
+        /// <summary>Kopiert eine Datei und meldet dabei laufend den Fortschritt. false = abgebrochen.</summary>
+        private bool KopierenMitFortschritt(string quelle, string ziel)
+        {
+            Native.CopyProgressRoutine rueckmeldung = (total, uebertragen, a, b, c, d, e, f, g) =>
+            {
+                laufendeDateiBytes = uebertragen;
+                Melden(null, false);
+                return abbrechen() ? Native.PROGRESS_CANCEL : Native.PROGRESS_CONTINUE;
+            };
+            int abbruch = 0;
+            if (Native.CopyFileEx(quelle, ziel, rueckmeldung, IntPtr.Zero, ref abbruch, 0)) return true;
+
+            int code = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            GC.KeepAlive(rueckmeldung);
+            laufendeDateiBytes = 0;
+            if (code == Native.ERROR_REQUEST_ABORTED) return false;
+            throw new IOException(new System.ComponentModel.Win32Exception(code).Message, unchecked((int)0x80070000) | code);
+        }
+
+        /// <summary>Meldet den Stand an die Anzeige (höchstens alle 200 ms, außer sofort = true).</summary>
+        private void Melden(string aktion, bool sofort)
+        {
+            if (aktion != null) letzteAktion = aktion;
+            if (!sofort && statusUhr.ElapsedMilliseconds < 200) return;
             statusUhr.Restart();
-            status(text);
+
+            long gesamt = zuKopierenBytes + gesamtDateien * DateiGewicht;
+            long kopiert = Math.Min(erg.Bytes + laufendeDateiBytes, zuKopierenBytes);
+            long erledigt = kopiert + Math.Min(erg.Geprueft, gesamtDateien) * DateiGewicht;
+            int prozent = gesamt > 0 ? (int)Math.Min(100, erledigt * 100 / gesamt) : 100;
+
+            string text = prozent + " %";
+            if (zuKopierenBytes > 0)
+                text += " – " + Zielplatte.Groesse(kopiert) + " von " + Zielplatte.Groesse(zuKopierenBytes) + " kopiert";
+            else
+                text += " – " + erg.Geprueft.ToString("N0") + " von " + gesamtDateien.ToString("N0") + " Dateien geprüft";
+
+            // Restzeit erst schätzen, wenn genug Erfahrung da ist
+            double sek = gesamtUhr.Elapsed.TotalSeconds;
+            if (sek >= 10 && erledigt > 0 && erledigt < gesamt)
+            {
+                double rest = sek * (gesamt - erledigt) / erledigt;
+                text += " – noch etwa " + RestText(rest);
+            }
+            status(new SicherungsStand { Prozent = prozent, Zusammenfassung = text, Aktion = letzteAktion });
+        }
+
+        private static string RestText(double sekunden)
+        {
+            if (sekunden < 60) return "1 Min.";
+            if (sekunden < 3600) return ((int)Math.Ceiling(sekunden / 60)) + " Min.";
+            int std = (int)(sekunden / 3600);
+            int min = (int)Math.Ceiling((sekunden - std * 3600) / 60);
+            if (min == 60) { std++; min = 0; }
+            return std + " Std. " + min + " Min.";
         }
 
         private static string Dauer(TimeSpan t)

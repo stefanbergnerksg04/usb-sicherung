@@ -11,7 +11,8 @@ namespace UsbSicherung
     ///   USB-Sicherung.exe /sichern         ohne Fenster sichern und beenden (Rückgabewert: 0 ok, 1 Fehler, 2 Platte fehlt, 3 nichts eingerichtet)
     ///   USB-Sicherung.exe /einrichten E:   Laufwerk E: als Ziel einrichten
     ///   /konfig "Ordner"                   anderen Ordner für Einstellungen und Protokoll nutzen (zum Testen)
-    ///   /testmodus                         fährt den PC nie wirklich herunter (zum Testen)
+    ///   /testmodus                         fährt den PC nie wirklich herunter und installiert keine Updates (zum Testen)
+    ///   /updatequelle "Adresse"            andere Adresse für die Versionsprüfung (zum Testen)
     /// </summary>
     internal static class Program
     {
@@ -32,6 +33,7 @@ namespace UsbSicherung
                 else if (a == "/testmodus") Testmodus = true;
                 else if (a == "/konfig" && i + 1 < args.Length) Einstellungen.KonfigOrdner = args[++i];
                 else if (a == "/einrichten" && i + 1 < args.Length) einrichten = args[++i];
+                else if (a == "/updatequelle" && i + 1 < args.Length) Aktualisierung.AbfrageAdresse = args[++i];
             }
 
             if (einrichten != null) return Einrichten(einrichten);

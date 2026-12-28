@@ -25,7 +25,7 @@ namespace UsbSicherung
 
         // Bedienelemente
         private ListBox lstQuellen;
-        private Label lblZiel, lblStatus, lblLetzte;
+        private Label lblZiel, lblFortschritt, lblStatus, lblLetzte;
         private CheckBox chkHochfahren, chkHerunterfahren, chkAnstecken;
         private NumericUpDown numTage;
         private Button btnSichern, btnSichernAus, btnAbbrechen, btnEinrichten;
@@ -37,6 +37,13 @@ namespace UsbSicherung
         private readonly WinTimer startUhr = new WinTimer();
         private readonly WinTimer pruefUhr = new WinTimer { Interval = 20000 };
         private readonly WinTimer ansteckUhr = new WinTimer { Interval = 3000 };
+        private readonly WinTimer updateUhr = new WinTimer();
+
+        // Neue Version
+        private LinkLabel lnkUpdate;
+        private Aktualisierung.Info neueVersion;
+        private string gemeldeteVersion;
+        private volatile bool updateLaeuft;
 
         public Hauptfenster(Einstellungen einst, bool autostart)
         {
@@ -57,18 +64,28 @@ namespace UsbSicherung
                 startUhr.Tick += delegate { startUhr.Stop(); StarteSicherung("Hochfahren", true, Nachher.Nichts); };
                 startUhr.Start();
             }
-            Protokoll.Info("App gestartet" + (autostart ? " (Autostart)" : "") + (Program.Testmodus ? " im Testmodus" : ""));
+            // Nach neuer Version suchen: kurz nach dem Start, danach einmal am Tag.
+            updateUhr.Interval = Program.Testmodus ? 2000 : 30000;
+            updateUhr.Tick += delegate
+            {
+                updateUhr.Interval = 24 * 60 * 60 * 1000;
+                SucheNeueVersion(false);
+            };
+            updateUhr.Start();
+
+            Protokoll.Info("App gestartet, Version " + Aktualisierung.AktuelleVersionText
+                           + (autostart ? " (Autostart)" : "") + (Program.Testmodus ? " im Testmodus" : ""));
         }
 
         // ================================================================ Oberfläche
 
         private void Aufbauen()
         {
-            Text = "USB-Sicherung" + (Program.Testmodus ? " (Testmodus)" : "");
+            Text = "USB-Sicherung " + Aktualisierung.AktuelleVersionText + (Program.Testmodus ? " (Testmodus)" : "");
             Font = new Font("Segoe UI", 9.75f);
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(660, 640);
-            MinimumSize = new Size(560, 600);
+            ClientSize = new Size(660, 680);
+            MinimumSize = new Size(560, 640);
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -144,12 +161,17 @@ namespace UsbSicherung
 
             // --- Status
             var tS = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true };
-            fortschritt = new ProgressBar { Dock = DockStyle.Top, Height = 16, Style = ProgressBarStyle.Blocks, MarqueeAnimationSpeed = 30 };
+            fortschritt = new ProgressBar { Dock = DockStyle.Top, Height = 16, Style = ProgressBarStyle.Blocks, MarqueeAnimationSpeed = 30, Maximum = 100 };
+            lblFortschritt = new Label { AutoSize = true, Text = "", Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 4, 3, 0) };
             lblStatus = new Label { AutoSize = true, Text = "Bereit.", AutoEllipsis = true, MaximumSize = new Size(620, 40) };
             lblLetzte = new Label { AutoSize = true, ForeColor = SystemColors.GrayText };
+            lnkUpdate = new LinkLabel { AutoSize = true, Visible = false, Margin = new Padding(3, 6, 3, 0) };
+            lnkUpdate.LinkClicked += delegate { Aktualisieren(); };
             tS.Controls.Add(fortschritt);
+            tS.Controls.Add(lblFortschritt);
             tS.Controls.Add(lblStatus);
             tS.Controls.Add(lblLetzte);
+            tS.Controls.Add(lnkUpdate);
 
             haupt.Controls.Add(grpQuellen, 0, 0);
             haupt.Controls.Add(grpZiel, 0, 1);
@@ -165,7 +187,8 @@ namespace UsbSicherung
             menuSichern = new ToolStripMenuItem("Jetzt sichern", null, delegate { StarteSicherung("Infobereich", false, Nachher.Nichts); });
             menuSichernAus = new ToolStripMenuItem("Sichern und herunterfahren", null, delegate { StarteSicherung("Sichern und herunterfahren", false, Nachher.Herunterfahren); });
             var mBeenden = new ToolStripMenuItem("Beenden", null, delegate { Beenden(); });
-            menu.Items.AddRange(new ToolStripItem[] { mOeffnen, menuSichern, menuSichernAus, new ToolStripSeparator(), mBeenden });
+            var mUpdate = new ToolStripMenuItem("Nach neuer Version suchen", null, delegate { SucheNeueVersion(true); });
+            menu.Items.AddRange(new ToolStripItem[] { mOeffnen, menuSichern, menuSichernAus, new ToolStripSeparator(), mUpdate, mBeenden });
             symbol = new NotifyIcon { Text = "USB-Sicherung", ContextMenuStrip = menu, Visible = true };
             try { symbol.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { symbol.Icon = SystemIcons.Application; }
             symbol.DoubleClick += delegate { Zeigen(); };
@@ -368,7 +391,7 @@ namespace UsbSicherung
                 try
                 {
                     var s = new Sicherung(einst, ziel,
-                        text => { try { BeginInvoke((Action)(() => lblStatus.Text = text)); } catch { } },
+                        stand => { try { BeginInvoke((Action)(() => StandAnzeigen(stand))); } catch { } },
                         () => abbruchGewuenscht);
                     erg = s.Ausfuehren(ausloeser);
                 }
@@ -383,6 +406,23 @@ namespace UsbSicherung
             t2.Start();
         }
 
+        private void StandAnzeigen(SicherungsStand stand)
+        {
+            if (!laeuft) return;
+            if (stand.Prozent < 0)
+            {
+                if (fortschritt.Style != ProgressBarStyle.Marquee) fortschritt.Style = ProgressBarStyle.Marquee;
+            }
+            else
+            {
+                if (fortschritt.Style != ProgressBarStyle.Blocks) fortschritt.Style = ProgressBarStyle.Blocks;
+                fortschritt.Value = Math.Max(0, Math.Min(100, stand.Prozent));
+                symbol.Text = "USB-Sicherung – " + stand.Prozent + " %";
+            }
+            lblFortschritt.Text = stand.Zusammenfassung;
+            if (!string.IsNullOrEmpty(stand.Aktion)) lblStatus.Text = stand.Aktion;
+        }
+
         private void KnoepfeSperren(bool aktiv)
         {
             btnSichern.Enabled = !aktiv;
@@ -392,6 +432,7 @@ namespace UsbSicherung
             menuSichern.Enabled = !aktiv;
             fortschritt.Style = aktiv ? ProgressBarStyle.Marquee : ProgressBarStyle.Blocks;
             fortschritt.Value = aktiv ? 0 : 100;
+            if (!aktiv) lblFortschritt.Text = "";
             symbol.Text = aktiv ? "USB-Sicherung – Sicherung läuft" : "USB-Sicherung";
         }
 
@@ -462,6 +503,114 @@ namespace UsbSicherung
                 StarteSicherung("Festplatte angesteckt (nachgeholt)", true, Nachher.Nichts);
             else if (einst.BeimAnstecken && einst.LetzteErfolgreicheSicherung.Date < DateTime.Today)
                 StarteSicherung("Festplatte angesteckt", true, Nachher.Nichts);
+        }
+
+        // ================================================================ Neue Version
+
+        /// <summary>Fragt im Hintergrund bei GitHub nach. manuell = vom Menü, dann auch "keine neue Version" melden.</summary>
+        private void SucheNeueVersion(bool manuell)
+        {
+            if (updateLaeuft) return;
+            var t = new Thread(delegate ()
+            {
+                Aktualisierung.Info info = null;
+                string fehler = null;
+                try { info = Aktualisierung.SucheNeuere(); }
+                catch (Exception ex) { fehler = ex.Message; }
+                try { BeginInvoke((Action)(() => NeueVersionErgebnis(info, fehler, manuell))); } catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void NeueVersionErgebnis(Aktualisierung.Info info, string fehler, bool manuell)
+        {
+            if (fehler != null)
+            {
+                // Ohne Internet ist das normal; nur bei Nachfrage melden.
+                if (manuell) { Zeigen(); Hinweis("Die Suche nach einer neuen Version hat nicht geklappt:\r\n" + fehler); }
+                return;
+            }
+            if (info == null)
+            {
+                if (manuell) { Zeigen(); Hinweis("Du hast die neueste Version (" + Aktualisierung.AktuelleVersionText + ")."); }
+                return;
+            }
+            neueVersion = info;
+            lnkUpdate.Text = "Neue Version " + info.VersionText + " verfügbar – jetzt aktualisieren";
+            lnkUpdate.LinkArea = new LinkArea(lnkUpdate.Text.IndexOf("jetzt"), "jetzt aktualisieren".Length);
+            lnkUpdate.Visible = true;
+            if (gemeldeteVersion != info.VersionText)
+            {
+                gemeldeteVersion = info.VersionText;
+                Protokoll.Info("Neue Version verfügbar: " + info.VersionText);
+                if (!manuell) Sprechblase("Neue Version " + info.VersionText + " verfügbar. Zum Aktualisieren das Fenster öffnen.", ToolTipIcon.Info);
+            }
+            if (manuell) { Zeigen(); Aktualisieren(); }
+        }
+
+        private void Aktualisieren()
+        {
+            if (neueVersion == null || updateLaeuft) return;
+            if (laeuft) { Hinweis("Bitte warte, bis die Sicherung fertig ist."); return; }
+            string frage = "Version " + neueVersion.VersionText + " herunterladen und installieren?\r\n\r\n" +
+                           "Die App wird dafür beendet. Nach der Installation startet sie wieder.";
+            if (!string.IsNullOrEmpty(neueVersion.Hinweise))
+                frage += "\r\n\r\nNeu in dieser Version:\r\n" + neueVersion.Hinweise;
+            if (MessageBox.Show(this, frage, "USB-Sicherung – neue Version", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            updateLaeuft = true;
+            btnSichern.Enabled = btnSichernAus.Enabled = false;
+            lnkUpdate.Enabled = false;
+            lblFortschritt.Text = "Lade Version " + neueVersion.VersionText + " herunter …";
+            var info = neueVersion;
+            var t = new Thread(delegate ()
+            {
+                string datei = null, fehler = null;
+                try
+                {
+                    datei = Aktualisierung.MsiHerunterladen(info, (s, e) =>
+                    {
+                        try { BeginInvoke((Action)(() => lblFortschritt.Text = "Lade Version " + info.VersionText + " herunter … " + e.ProgressPercentage + " %")); } catch { }
+                    });
+                }
+                catch (Exception ex) { fehler = ex.Message; }
+                try { BeginInvoke((Action)(() => HerunterladenFertig(info, datei, fehler))); } catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void HerunterladenFertig(Aktualisierung.Info info, string datei, string fehler)
+        {
+            updateLaeuft = false;
+            btnSichern.Enabled = btnSichernAus.Enabled = true;
+            lnkUpdate.Enabled = true;
+            lblFortschritt.Text = "";
+            if (fehler != null)
+            {
+                Protokoll.Fehler("Neue Version konnte nicht heruntergeladen werden: " + fehler);
+                Hinweis("Die neue Version konnte nicht heruntergeladen werden:\r\n" + fehler);
+                return;
+            }
+            Protokoll.Info("Neue Version " + info.VersionText + " heruntergeladen, Installation startet: " + datei);
+            if (Program.Testmodus)
+            {
+                lblStatus.Text = "Testmodus: Hier würde jetzt die Installation von " + Path.GetFileName(datei) + " starten.";
+                return;
+            }
+            try
+            {
+                Process.Start("msiexec.exe", "/i \"" + datei + "\"");
+            }
+            catch (Exception ex)
+            {
+                Hinweis("Die Installation konnte nicht gestartet werden:\r\n" + ex.Message);
+                return;
+            }
+            beenden = true;
+            Close();
         }
 
         // ================================================================ Windows-Nachrichten

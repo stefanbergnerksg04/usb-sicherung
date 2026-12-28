@@ -53,6 +53,20 @@ X:\USB-Sicherung\
 
 **Wiederherstellen:** Einfach im Explorer aus `Aktuell` oder `Archiv` zurückkopieren (Knopf **Sicherung öffnen**).
 
+## Fortschritt
+
+Vor dem Kopieren zählt die App kurz, was zu tun ist („Ermittle, was zu sichern ist …“). Danach zeigt sie Prozent,
+kopierte Datenmenge und die geschätzte Restzeit. **Abbrechen** geht jederzeit, auch mitten in einer großen Datei;
+halbe Dateien bleiben dabei nicht liegen.
+
+## Neue Versionen
+
+Die App sieht kurz nach dem Start und danach einmal am Tag auf GitHub nach, ob es eine neue Version gibt.
+Dann erscheint neben der Uhr ein Hinweis und unten im Fenster der Link **jetzt aktualisieren**: Die App lädt die
+neue MSI herunter, beendet sich und startet die Installation (Bestätigung wie gewohnt).
+Von Hand: Rechtsklick auf das Symbol neben der Uhr → **Nach neuer Version suchen**.
+Ohne Internet passiert einfach nichts.
+
 ## Protokoll
 
 Knopf **Protokoll** öffnet das ausführliche Protokoll (`%APPDATA%\USB-Sicherung\protokoll.txt`).
@@ -85,12 +99,23 @@ Die EXE wird mit dem in Windows eingebauten C#-Compiler gebaut (.NET Framework 4
 .\test\test.ps1        # automatischer Test mit Testordnern und Test-Laufwerk statt echter Platte
 ```
 
-Neue Version: Versionsnummer in `src\AssemblyInfo.cs` **und** `installer\Produkt.wxs` erhöhen, dann bauen.
-Die Installation aktualisiert eine vorhandene Version automatisch.
+Neue Version veröffentlichen:
+1. Versionsnummer in `src\AssemblyInfo.cs`, `src\app.manifest` **und** `installer\Produkt.wxs` erhöhen, dann `.\bauen.ps1`.
+2. Änderungen committen und pushen.
+3. Auf GitHub eine Version („Release“) anlegen, deren Name mit `v` und der Nummer beginnt, und die MSI anhängen:
+   `gh release create v1.2.0 ausgabe\USB-Sicherung.msi --title "USB-Sicherung 1.2.0" --notes "Was ist neu"`
+   Der Text hinter `--notes` erscheint in der App bei der Frage, ob aktualisiert werden soll.
+
+Die installierten Apps finden die neue Version dann von selbst. Die Installation ersetzt die alte Version automatisch.
+Die Versionsprüfung funktioniert nur, solange das GitHub-Projekt öffentlich ist.
+
+Weitere Tests ohne Fenster: `test\FortschrittTest.cs` (Prozentanzeige, Abbrechen) und `test\UpdateTest.cs`
+(Versionsprüfung); Aufruf steht jeweils oben in der Datei.
 
 Befehlszeile der EXE (für Tests und Aufgabenplanung):
 `/sichern` (ohne Fenster; Rückgabewert 0 = ok, 1 = Fehler, 2 = Platte fehlt, 3 = nichts eingerichtet),
-`/einrichten E:`, `/konfig "Ordner"` (andere Einstellungen), `/testmodus` (fährt nie wirklich herunter).
+`/einrichten E:`, `/konfig "Ordner"` (andere Einstellungen), `/testmodus` (fährt nie wirklich herunter, installiert keine Updates),
+`/updatequelle "Adresse"` (andere Adresse für die Versionsprüfung).
 
 | Ordner | Inhalt |
 |---|---|

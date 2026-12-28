@@ -1,4 +1,4 @@
-﻿<!--
+<!--
   MSI-Installer für USB-Sicherung (WiX Toolset 5).
   Gebaut wird über ..\bauen.ps1.
   Bei einer neuen Version: Version unten UND in src\AssemblyInfo.cs erhöhen.
@@ -7,8 +7,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="USB-Sicherung"
-           Manufacturer="KSG 04 e.V."
-           Version="1.0.0"
+           Manufacturer="Stefan Bergner"
+           Version="1.1.0"
            Language="1031"
            Codepage="1252"
            UpgradeCode="6B3C2E1A-7F4D-4C8B-9A21-5D0E8F3B7C64"
